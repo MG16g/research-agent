@@ -5,6 +5,7 @@ from ddgs import DDGS
 from langchain_groq import ChatGroq
 from typing import TypedDict, Annotated, Sequence
 from langchain_core.messages import BaseMessage, ToolMessage
+from langchain_core.messages import HumanMessage
 from langgraph.graph import StateGraph, END
 from langgraph.graph.message import add_messages
 
@@ -36,10 +37,13 @@ def read_url(url: str) -> str:
     text = soup.get_text(separator=" ",strip=True)
     return text[:500]
 
+
+
 TOOLS =[web_search, read_url]
 TOOL_MAP = {t.name: t for t in TOOLS}
 
 llm = ChatGroq(model ="qwen/qwen3.8-27b").bind_tools(TOOLS)
+llm_no_tools = ChatGroq(model="qwen/qwen3.8-27b")
 
 
 # state
@@ -70,21 +74,30 @@ def should_continue(state: AgentState):
     """DECIDE step: did the LLM ask for a tool, or is it done answering?"""
     last_message = state["messages"][-1]
     if state.get("iteration", 0)>=5:
-        return END
+        return "force_final"
     if getattr(last_message, "tool_calls", None):
         return "tools"
     return END
 
+def force_final_answer(state: AgentState):
+    """Called when we've hit the iteration cap — get a real answer, no more tool calls allowed."""
+    messages = list(state["messages"]) + [
+        HumanMessage(content="Stop searching now and answer the original question using only the information you've already gathered.")
+    ]
+    response = llm_no_tools.invoke(messages)
+    return {"messages": [response]}
 
 # graph
 
 graph = StateGraph(AgentState)
 graph.add_node("agent", call_model)
 graph.add_node("tools", call_tools)
+graph.add_node("force_final",force_final_answer)
 
 graph.set_entry_point("agent")
-graph.add_conditional_edges("agent", should_continue, {"tools":"tools", END: END})
+graph.add_conditional_edges("agent", should_continue, {"tools":"tools","force_final":"force_final", END: END})
 graph.add_edge("tools", "agent")
+graph.add_edge("force_final", END)
 
 research_agent = graph.compile()
 
