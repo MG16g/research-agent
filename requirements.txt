@@ -3,3 +3,5 @@ langchain-groq
 duckduckgo-search
 fastapi
 uvicorn
+beautifulsoup4
+requests
